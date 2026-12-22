@@ -1,4 +1,6 @@
 import math
+import re
+import textwrap
 from datetime import datetime
 import streamlit as st
 from PIL import Image
@@ -12,6 +14,13 @@ st.set_page_config(
     layout="centered"
 )
 
+# --- Safe Secret Reader ---
+def get_secret(key, default=""):
+    try:
+        return st.secrets.get(key, default)
+    except Exception:
+        return default
+
 # --- 1. Private Password Lock ---
 def check_password():
     if "authenticated" not in st.session_state:
@@ -22,9 +31,8 @@ def check_password():
 
     st.title("🔒 Private Furniture Designer")
     pwd = st.text_input("Apna Password daalein:", type="password")
-    
-    correct_pwd = st.secrets.get("APP_PASSWORD", "1234")
-    
+    correct_pwd = str(get_secret("APP_PASSWORD", "1234"))
+
     if st.button("Unlock App", use_container_width=True):
         if pwd == correct_pwd:
             st.session_state.authenticated = True
@@ -35,6 +43,12 @@ def check_password():
 
 if not check_password():
     st.stop()
+
+# --- Session State Init ---
+if "ai_design_text" not in st.session_state:
+    st.session_state.ai_design_text = ""
+if "ai_3d_prompt" not in st.session_state:
+    st.session_state.ai_3d_prompt = ""
 
 # --- 2. Sheet Estimator Formula (8x4 ft standard sheet = 32 sq ft) ---
 def calculate_sheets(width_ft, height_ft, depth_in, furniture_type):
@@ -63,7 +77,8 @@ def calculate_sheets(width_ft, height_ft, depth_in, furniture_type):
 
 # --- 3. PDF Quotation Generator ---
 def safe_text(text):
-    return str(text).encode("latin-1", "replace").decode("latin-1")
+    cleaned = str(text).replace("₹", "Rs.").replace("–", "-").replace("—", "-")
+    return cleaned.encode("latin-1", "replace").decode("latin-1")
 
 def create_quotation_pdf(
     shop_name, shop_phone, customer_name, furniture_type, style_theme,
@@ -78,8 +93,12 @@ def create_quotation_pdf(
     pdf.set_fill_color(30, 58, 95)
     pdf.set_text_color(255, 255, 255)
     pdf.set_font("Helvetica", "B", 18)
-    pdf.cell(0, 14, safe_text(shop_name if shop_name else "CUSTOM FURNITURE & WOODWORK"), ln=True, align="C", fill=True)
-    
+    pdf.cell(
+        0, 14,
+        safe_text(shop_name if shop_name else "CUSTOM FURNITURE & WOODWORK"),
+        ln=True, align="C", fill=True
+    )
+
     if shop_phone:
         pdf.set_font("Helvetica", "", 11)
         pdf.cell(0, 8, safe_text(f"Contact: {shop_phone}"), ln=True, align="C", fill=True)
@@ -169,7 +188,7 @@ def create_quotation_pdf(
 # --- 4. Sidebar Settings (API Key & Business Info) ---
 with st.sidebar:
     st.header("⚙️ Settings")
-    api_key = st.secrets.get("GEMINI_API_KEY", "")
+    api_key = get_secret("GEMINI_API_KEY", "")
     if not api_key:
         api_key = st.text_input("Gemini API Key daalein:", type="password")
         st.caption("Free API key aistudio.google.com se milti hai.")
@@ -184,6 +203,8 @@ with st.sidebar:
     st.divider()
     if st.button("🔒 App Lock Karein"):
         st.session_state.authenticated = False
+        st.session_state.ai_design_text = ""
+        st.session_state.ai_3d_prompt = ""
         st.rerun()
 
 # --- 5. Main App UI ---
@@ -250,6 +271,7 @@ m1.metric("19mm Board/Ply", f"{ply19} Sheets")
 m2.metric("Back Ply", f"{back_ply} Sheets")
 m3.metric("Outer Mica", f"{out_mica} Sheets")
 m4.metric("Inner Mica", f"{in_mica} Sheets")
+st.caption("*Note: Yeh standard layout ka andaza hai; extra drawers ya heavy loft hone par 1-2 sheet badh sakti hai.*")
 
 # --- 7. Rate & Quotation Calculator ---
 st.divider()
@@ -294,7 +316,8 @@ st.download_button(
 )
 
 # WhatsApp Ready Quotation
-whatsapp_text = f"""Namaste{f' {customer_name}' if customer_name else ''},
+greeting = f"Namaste {customer_name.strip()}," if customer_name.strip() else "Namaste,"
+whatsapp_text = f"""{greeting}
 Aapke kaam ka estimate niche diya gaya hai:
 
 • Kaam: {furniture_type}
@@ -313,7 +336,7 @@ with st.expander("📋 WhatsApp par bhejne ke liye Text Copy karein"):
 
 # --- 8. AI Design Generator Button ---
 st.divider()
-st.subheader("✨ 4. AI Design Ideas aur 3D Prompt")
+st.subheader("✨ 4. AI Design Ideas aur 3D Prompt (Free Tareeka)")
 
 if st.button("✨ AI Design Ideas aur 3D Prompt Banayein", type="primary", use_container_width=True):
     if not uploaded_file:
@@ -327,7 +350,7 @@ if st.button("✨ AI Design Ideas aur 3D Prompt Banayein", type="primary", use_c
 
                 prompt = f"""
                 Tum ek expert Indian Furniture & Interior Designer aur Master Carpenter ho.
-                Is uploaded diwar ki photo ko dhyan se dekho (khidki, darwaza, switchboard, corner, ceiling aur floor color ko notice karo).
+                Is uploaded diwar ki photo ko dhyan se dekho (khidki, darwaza, switchboard, corner, ceiling, staircase slope, clutter aur floor color ko notice karo).
 
                 Customer ki Details:
                 - Size: {width_ft} ft chaudai x {height_ft} ft unchai x {depth_in} inch gehrai
@@ -335,10 +358,10 @@ if st.button("✨ AI Design Ideas aur 3D Prompt Banayein", type="primary", use_c
                 - Style/Color: {style_theme}
                 - Khaas zaroorat: {extra_notes if extra_notes else 'Koi extra note nahi'}
 
-                In 4 sections mein saaf aur practical jawaab do (aasaan Hinglish mein):
+                In 3 sections mein saaf aur practical jawaab do (aasaan Hinglish mein):
 
                 ### 1. Is Diwar ke Liye Best Design Idea
-                Photo ke hisaab se batayein ki yahan kaunsa design sabse badhiya lagega, aur switchboard/corner/window ko kaise adjust karein.
+                Photo ke hisaab se batayein ki yahan kaunsa design sabse badhiya lagega, aur switchboard/corner/window/staircase ko kaise adjust karein.
 
                 ### 2. Andar ka Layout (Space Planning)
                 Drawers, hanging rod, shelves, aur loft ka best batwara (inch/feet ke hisaab se).
@@ -346,8 +369,10 @@ if st.button("✨ AI Design Ideas aur 3D Prompt Banayein", type="primary", use_c
                 ### 3. Color, Mica & Hardware Tips
                 Diwar aur floor ke hisaab se best 2 laminate (mica) combinations aur sahi hardware/channel/track tips.
 
-                ### 4. Ready-Made 3D Image Prompt (English mein)
-                Ek detailed, photorealistic English prompt likho jise user isi diwar ki photo ke saath Gemini mein daal kar bilkul asli lagne wali 3D furniture design photo bana sake. Prompt mein likhna ki original room, floor, lighting aur walls same rahein aur sirf yeh naya {furniture_type} fit ho.
+                Aakhir mein, sirf ek detailed photorealistic English prompt niche diye gaye markers ke beech mein likho (quotes ya extra heading mat daalna):
+                <<<PROMPT_START>>>
+                (Yahan sirf English prompt likho jise original room photo ke saath Gemini mein daal kar realistic 3D photo ban sake. Prompt mein zaroor likhna ki original room layout, floor, lighting aur surrounding walls same rahein, maujooda saaman/clutter ki jagah yeh naya {furniture_type} fit ho, exact dimensions {width_ft} ft width x {height_ft} ft height x {depth_in} inches depth aur style {style_theme} ho.)
+                <<<PROMPT_END>>>
                 """
 
                 response = client.models.generate_content(
@@ -355,8 +380,43 @@ if st.button("✨ AI Design Ideas aur 3D Prompt Banayein", type="primary", use_c
                     contents=[prompt, image]
                 )
 
-                st.success("✅ Design Plan Taiyaar Hai!")
-                st.markdown(response.text)
+                raw_text = response.text or ""
+                match = re.search(r"<<<PROMPT_START>>>(.*?)<<<PROMPT_END>>>", raw_text, re.DOTALL)
+
+                if match:
+                    clean_prompt = match.group(1).strip().strip("`").strip()
+                    if clean_prompt.startswith('"') and clean_prompt.endswith('"') and len(clean_prompt) > 2:
+                        clean_prompt = clean_prompt[1:-1].strip()
+                    display_text = (raw_text[:match.start()] + raw_text[match.end():]).strip()
+                    display_text = re.sub(
+                        r"\n?(?:#{1,4}\s*|\*{2}\s*)4\.[^\n]*$",
+                        "",
+                        display_text,
+                        flags=re.IGNORECASE
+                    ).strip()
+                    st.session_state.ai_design_text = display_text
+                    st.session_state.ai_3d_prompt = clean_prompt
+                else:
+                    st.session_state.ai_design_text = raw_text
+                    st.session_state.ai_3d_prompt = ""
+
+                st.success("✅ Design Plan aur 3D Prompt Taiyaar Hai!")
 
             except Exception as e:
                 st.error(f"Error aa gaya: {e}")
+
+# --- Saved AI Output Display ---
+if st.session_state.ai_design_text:
+    st.markdown(st.session_state.ai_design_text)
+
+if st.session_state.ai_3d_prompt:
+    st.subheader("📋 3D Photo Prompt (1-Click Copy)")
+    st.caption("Box ke upar right corner mein Copy icon par click karein:")
+    wrapped_prompt = textwrap.fill(st.session_state.ai_3d_prompt, width=70)
+    st.code(wrapped_prompt, language=None)
+    st.info(
+        "Free 3D Photo Steps: "
+        "1) Upar wala prompt Copy karein  ->  "
+        "2) Gemini app/website kholein  ->  "
+        "3) Diwar ki original photo upload karke prompt paste kar dein."
+    )
