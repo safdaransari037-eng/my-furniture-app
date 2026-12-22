@@ -351,7 +351,7 @@ if st.button("✨ AI Design Ideas aur 3D Prompt Banayein", type="primary", use_c
                 """
 
                 response = client.models.generate_content(
-                    model="gemini-2.5-flash",
+                    model="gemini-3.5-flash-lite",
                     contents=[prompt, image]
                 )
 
