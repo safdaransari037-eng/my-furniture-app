@@ -1,3 +1,7 @@
 streamlit
 google-genai
 pillow
+streamlit
+google-genai
+pillow
+fpdf2
